@@ -12,6 +12,7 @@ const TABS = [
   { key: "applied-ru", label: "Отклики РФ", market: "ru", applied: true },
   { key: "reserve", label: "Резерв", reserve: true },
   { key: "archive", label: "Архив", archive: true },
+  { key: "offers", label: "Офферы", offers: true },
 ];
 const FRESH_DAYS = 3, ARCHIVE_DAYS = 14;
 // pipeline order matters: the funnel and the "where did it stop" logic read it
@@ -143,8 +144,10 @@ const isHot = j => j.fit === "Высокий" && j.status === NEW && ageDays(j.p
 // "Отклики" tabs: everything I applied to, rejections included, whatever the age.
 // Vacancies I never applied to go to "Архив" once they are older than ARCHIVE_DAYS.
 const isApplied = j => ![NEW, SKIP, CLOSED].includes(j.status);
-// a hiring stage past the application is going on (an offer included): these live in «В процессе», not in «Отклики»
-const inProcess = j => stageIx(j.status) >= 1;
+// a hiring stage past the application is going on: these live in «В процессе», not in «Отклики»; offers move on to «Офферы»
+const OFFER = "Оффер";
+const isOffer = j => j.status === OFFER;
+const inProcess = j => stageIx(j.status) >= 1 && !isOffer(j);
 const isOld = j => (ageDays(j.posted_at) ?? 0) > ARCHIVE_DAYS;
 const tabOf = k => TABS.find(t => t.key === k);
 // «Низкий» vacancies stay in the base only so the next search does not bring them back as new:
@@ -159,13 +162,14 @@ function jobsOf(t, withLow = false) {
   if (t.key === "today") return pool.filter(isHot);
   if (t.archive) return pool.filter(j => !isApplied(j) && isOld(j));
   if (t.process) return pool.filter(inProcess);
+  if (t.offers) return all.filter(isOffer);
   if (t.applied) return pool.filter(j => j.market === t.market && isApplied(j) && !inProcess(j));
   return pool.filter(j => j.market === t.market && !isApplied(j) && !isOld(j));
 }
-const byApplyTime = () => { const t = tabOf(state.tab); return t.applied || t.process; };
+const byApplyTime = () => { const t = tabOf(state.tab); return t.applied || t.process || t.offers; };
 const tabJobs = () => jobsOf(tabOf(state.tab), $("fFit").value === "Низкий");
 // the tab a vacancy lives in: search runs across all tabs, and a tap on a result goes there
-const tabKeyOf = j => isReserved(j) ? "reserve" : inProcess(j) ? "process" : isApplied(j) ? "applied-" + j.market : isOld(j) ? "archive" : j.market;
+const tabKeyOf = j => isOffer(j) ? "offers" : isReserved(j) ? "reserve" : inProcess(j) ? "process" : isApplied(j) ? "applied-" + j.market : isOld(j) ? "archive" : j.market;
 const searching = () => !!$("q").value.trim();
 
 function filtered() {
@@ -389,8 +393,8 @@ function plural(n, one, few, many) { const a = n % 10, b = n % 100; return a ===
 function renderTabs() {
   const loaded = state.jobs.length > 0;
   $("tabs").innerHTML = TABS.map(t => {
-    const n = !loaded ? null : jobsOf(t).filter(j => t.key === "today" || t.archive || t.process || t.reserve || (t.applied ? j.status !== REJECT : j.status === NEW)).length;
-    const tail = n == null ? "" : `<span class="n">${t.key === "today" || t.archive || t.process || t.reserve ? n : n + (t.applied ? " ждут ответа" : " новых")}</span>`;
+    const n = !loaded ? null : jobsOf(t).filter(j => t.key === "today" || t.archive || t.process || t.reserve || t.offers || (t.applied ? j.status !== REJECT : j.status === NEW)).length;
+    const tail = n == null ? "" : `<span class="n">${t.key === "today" || t.archive || t.process || t.reserve || t.offers ? n : n + (t.applied ? " ждут ответа" : " новых")}</span>`;
     return `<button class="tab ${t.key === "today" ? "today" : ""}" role="tab" type="button" data-k="${t.key}" aria-selected="${t.key === state.tab}">${esc(t.label)}${tail}</button>`;
   }).join("");
   // keep the chosen tab visible in the scrolling row on phones, without moving the page
@@ -408,6 +412,8 @@ function renderList(rows) {
   if (!rows.length) {
     L.innerHTML = state.tab === "today"
       ? '<div class="empty">Свежих вакансий с высоким совпадением сейчас нет. Новые приходят каждое утро; пока можно пройтись по вкладкам ОАЭ и России.</div>'
+      : state.tab === "offers" && !tabJobs().length
+      ? '<div class="empty">Офферов пока нет. Когда вакансия дойдёт до оффера, она переедет сюда.</div>'
       : state.tab === "reserve" && !tabJobs().length
       ? '<div class="empty">В резерве пусто. Отложить вакансию на потом можно кнопкой с коробкой рядом с её названием.</div>'
       : searching() ? '<div class="empty">Ни в одной вкладке такого нет. Проверь написание или сбрось фильтры.</div>'
@@ -421,7 +427,7 @@ function renderList(rows) {
       ? `<span class="src">${esc(tabOf(tabKeyOf(j)).label)}</span>${j.status === NEW ? "" : `<span class="pill ${statusCls(j.status)}">${esc(short(j.status))}</span>`}`
       : state.tab === "today"
       ? `<span class="src">${marketOf(j.market).short}</span><span class="age">${ageText(ageDays(j.posted_at))}</span>`
-      : `${tabOf(state.tab).archive || tabOf(state.tab).process || tabOf(state.tab).reserve ? `<span class="src">${marketOf(j.market).short}</span>` : ""}${j.status === NEW ? "" : `<span class="pill ${statusCls(j.status)}">${esc(short(j.status))}</span>`}${isApplied(j) && j.applied_at ? `<span class="applied-on">отклик ${esc(shortDate(j.applied_at))}</span>` : esc(shortDate(j.posted_at))}`;
+      : `${tabOf(state.tab).archive || tabOf(state.tab).process || tabOf(state.tab).reserve || tabOf(state.tab).offers ? `<span class="src">${marketOf(j.market).short}</span>` : ""}${j.status === NEW ? "" : `<span class="pill ${statusCls(j.status)}">${esc(short(j.status))}</span>`}${isApplied(j) && j.applied_at ? `<span class="applied-on">отклик ${esc(shortDate(j.applied_at))}</span>` : esc(shortDate(j.posted_at))}`;
     return `<button class="item" type="button" data-id="${esc(j.id)}" aria-current="${j.id === sel}">
       <span class="stripe ${j.fit === "Высокий" ? "high" : ""}" title="Совпадение: ${esc(j.fit)}"></span>
       <span style="min-width:0"><span class="t">${esc(j.title)}</span><span class="c">${bits}</span></span>
